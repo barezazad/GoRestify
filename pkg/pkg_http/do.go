@@ -56,7 +56,11 @@ func Do(request Request) (err error) {
 		err = pkg_err.New(errorMessage, "E1198982").Custom(pkg_err.InternalServerErr).Message(pkg_err.SomethingWentWrong).Build()
 		return
 	}
-	defer res.Body.Close()
+	defer func() {
+		if cerr := res.Body.Close(); cerr != nil {
+			fmt.Printf("failed to close response body: %v\n", cerr)
+		}
+	}()
 
 	body, readErr := io.ReadAll(res.Body)
 	if readErr != nil {

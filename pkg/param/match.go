@@ -24,7 +24,9 @@ var matchColumnRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za
 
 // translateMatch rewrites the WAF-safe match DSL into the internal bracket DSL.
 // A clause is column.operator.value. A comma is AND and ~or~ is OR.
+// A clause may start with ( and end with ) to group.
 // status.eq.active,city_id.eq.12 → status[eq]'active'[and]city_id[eq]'12'
+// (a.eq.1~or~b.eq.1),type.eq.x → (a[eq]'1'[or]b[eq]'1')[and]type[eq]'x'
 func translateMatch(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -37,7 +39,22 @@ func translateMatch(raw string) (string, error) {
 	}
 
 	var b strings.Builder
+	depth := 0
 	for i, clause := range clauses {
+
+		clause = strings.TrimSpace(clause)
+		open := len(clause) - len(strings.TrimLeft(clause, "("))
+		clause = clause[open:]
+		trimmed := strings.TrimRight(clause, ")")
+		closeCount := len(clause) - len(trimmed)
+		clause = trimmed
+
+		depth += open
+		depth -= closeCount
+		if depth < 0 {
+			return "", fmt.Errorf("match is not valid")
+		}
+
 		dsl, err := matchClause(clause)
 		if err != nil {
 			return "", err
@@ -45,8 +62,16 @@ func translateMatch(raw string) (string, error) {
 		if i > 0 {
 			b.WriteString(joins[i-1])
 		}
+
+		b.WriteString(strings.Repeat("(", open))
 		b.WriteString(dsl)
+		b.WriteString(strings.Repeat(")", closeCount))
 	}
+
+	if depth != 0 {
+		return "", fmt.Errorf("match is not valid")
+	}
+
 	return b.String(), nil
 }
 

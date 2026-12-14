@@ -83,14 +83,14 @@ func (b *Builder) SetPageLayout(orientation string, size string) *Builder {
 		sizeInt = 9
 	}
 
-	orient := orientation
-	if orient == "" {
-		orient = "portrait"
+	pageOrientation := "landscape"
+	if orientation == "portrait" {
+		pageOrientation = "portrait"
 	}
 
 	b.err = b.File.SetPageLayout(b.ActiveSheet, &excelize.PageLayoutOptions{
 		Size:        &sizeInt,
-		Orientation: &orient,
+		Orientation: &pageOrientation,
 	})
 
 	return b

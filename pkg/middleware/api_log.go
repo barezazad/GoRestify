@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"math"
+	"net/http"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -15,6 +17,10 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/sirupsen/logrus"
 )
+
+// maxBodyLogBytes is how much of a body is copied into the API log.
+// It does not reject uploads or outbound fetches.
+const maxBodyLogBytes = 2 * 1024 * 1024
 
 type bodyLogWriter struct {
 	gin.ResponseWriter
@@ -40,12 +46,18 @@ func APILogger() gin.HandlerFunc {
 
 	return func(c *gin.Context) {
 		start := time.Now()
-		buf, _ := io.ReadAll(c.Request.Body)
+		buf, err := io.ReadAll(c.Request.Body)
+		if err != nil {
+			c.AbortWithStatus(http.StatusBadRequest)
+			return
+		}
 		reqDataReader := io.NopCloser(bytes.NewBuffer(buf))
 
 		// We have to create a new Buffer, because reqDataReader will be read.
 		c.Request.Body = io.NopCloser(bytes.NewBuffer(buf))
 		id := atomic.AddUint64(&reqID, 1)
+		unbind := pkg_log.BindRequestID(strconv.FormatUint(id, 10))
+		defer unbind()
 
 		blw := &bodyLogWriter{body: bytes.NewBufferString(""), ResponseWriter: c.Writer}
 		c.Writer = blw
@@ -107,7 +119,7 @@ func logResponse(logger *logrus.Logger, c *gin.Context, latency int, blw *bodyLo
 func getBody(reader io.Reader) interface{} {
 
 	buf := new(bytes.Buffer)
-	if _, err := buf.ReadFrom(reader); err != nil {
+	if _, err := buf.ReadFrom(io.LimitReader(reader, maxBodyLogBytes)); err != nil {
 		pkg_log.Debug(err)
 	}
 

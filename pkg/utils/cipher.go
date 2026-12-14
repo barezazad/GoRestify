@@ -4,59 +4,88 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
 	"io"
 
 	"GoRestify/pkg/pkg_err"
+	"golang.org/x/crypto/hkdf"
 )
 
-// Encrypt encrypts text with AES-GCM.
-// secret must be 16, 24, or 32 bytes. The nonce is generated and prepended to the ciphertext.
-func Encrypt(text, secret string) (encode string, err error) {
-	block, err := aes.NewCipher([]byte(secret))
+const (
+	aesKeySize = 32
+	hkdfInfo   = "nspackage-aes-gcm-v1"
+)
+
+func deriveKey(secret string) (key []byte, err error) {
+	if secret == "" {
+		err = pkg_err.New("cipher secret is empty", "E1121830").
+			Custom(pkg_err.InternalServerErr).Message(pkg_err.SomethingWentWrong).Build()
+		return
+	}
+
+	key = make([]byte, aesKeySize)
+	kdf := hkdf.New(sha256.New, []byte(secret), nil, []byte(hkdfInfo))
+	if _, err = io.ReadFull(kdf, key); err != nil {
+		err = pkg_err.New(fmt.Sprintf("Failed to derive cipher key: %v", err), "E1121831").
+			Custom(pkg_err.InternalServerErr).Message(pkg_err.SomethingWentWrong).Build()
+		return
+	}
+	return
+}
+
+func newGCM(secret string) (gcm cipher.AEAD, err error) {
+	var key []byte
+	if key, err = deriveKey(secret); err != nil {
+		return
+	}
+
+	block, err := aes.NewCipher(key)
 	if err != nil {
 		err = pkg_err.New(fmt.Sprintf("Failed to created Cipher: %v", err), "E1121827").
 			Custom(pkg_err.InternalServerErr).Message(pkg_err.SomethingWentWrong).Build()
 		return
 	}
 
-	gcm, err := cipher.NewGCM(block)
+	gcm, err = cipher.NewGCM(block)
 	if err != nil {
-		err = pkg_err.New(fmt.Sprintf("Failed to created GCM: %v", err), "E1121828").
+		err = pkg_err.New(fmt.Sprintf("Failed to created Cipher: %v", err), "E1121828").
 			Custom(pkg_err.InternalServerErr).Message(pkg_err.SomethingWentWrong).Build()
+	}
+	return
+}
+
+// Encrypt encrypts text with AES-256-GCM.
+// A random nonce is generated per call and prepended to the ciphertext (base64).
+// The secret is stretched with HKDF, so it does not have to be an AES key length.
+func Encrypt(text, secret string) (encode string, err error) {
+	gcm, err := newGCM(secret)
+	if err != nil {
 		return
 	}
 
 	nonce := make([]byte, gcm.NonceSize())
-	if _, err = io.ReadFull(rand.Reader, nonce); err != nil {
-		err = pkg_err.New(fmt.Sprintf("Failed to generate nonce: %v", err), "E1121829").
+	if _, err = rand.Read(nonce); err != nil {
+		err = pkg_err.New(fmt.Sprintf("Failed to created Cipher: %v", err), "E1121829").
 			Custom(pkg_err.InternalServerErr).Message(pkg_err.SomethingWentWrong).Build()
 		return
 	}
 
-	cipherText := gcm.Seal(nonce, nonce, []byte(text), nil)
-	encode = base64.StdEncoding.EncodeToString(cipherText)
+	sealed := gcm.Seal(nonce, nonce, []byte(text), nil)
+	encode = base64.StdEncoding.EncodeToString(sealed)
 	return
 }
 
-// Decrypt decrypts AES-GCM ciphertext produced by Encrypt.
+// Decrypt decrypts a payload produced by Encrypt.
+// Tampered or truncated input fails authentication and returns an error.
 func Decrypt(text, secret string) (decode string, err error) {
-	block, err := aes.NewCipher([]byte(secret))
+	gcm, err := newGCM(secret)
 	if err != nil {
-		err = pkg_err.New(fmt.Sprintf("Failed to created Cipher: %v", err), "E1169646").
-			Custom(pkg_err.InternalServerErr).Message(pkg_err.SomethingWentWrong).Build()
 		return
 	}
 
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		err = pkg_err.New(fmt.Sprintf("Failed to created GCM: %v", err), "E1169647").
-			Custom(pkg_err.InternalServerErr).Message(pkg_err.SomethingWentWrong).Build()
-		return
-	}
-
-	cipherText, err := base64.StdEncoding.DecodeString(text)
+	raw, err := base64.StdEncoding.DecodeString(text)
 	if err != nil {
 		err = pkg_err.New(fmt.Sprintf("Failed to decode text: %v", err), "E1141301").
 			Custom(pkg_err.InternalServerErr).Message(pkg_err.SomethingWentWrong).Build()
@@ -64,16 +93,15 @@ func Decrypt(text, secret string) (decode string, err error) {
 	}
 
 	nonceSize := gcm.NonceSize()
-	if len(cipherText) < nonceSize {
-		err = pkg_err.New("cipher text too short", "E1141302").
+	if len(raw) < nonceSize {
+		err = pkg_err.New("cipher text is too short", "E1141302").
 			Custom(pkg_err.InternalServerErr).Message(pkg_err.SomethingWentWrong).Build()
 		return
 	}
 
-	nonce, payload := cipherText[:nonceSize], cipherText[nonceSize:]
-	plainText, err := gcm.Open(nil, nonce, payload, nil)
+	plainText, err := gcm.Open(nil, raw[:nonceSize], raw[nonceSize:], nil)
 	if err != nil {
-		err = pkg_err.New(fmt.Sprintf("Failed to decrypt text: %v", err), "E1141303").
+		err = pkg_err.New(fmt.Sprintf("Failed to decode text: %v", err), "E1141303").
 			Custom(pkg_err.InternalServerErr).Message(pkg_err.SomethingWentWrong).Build()
 		return
 	}

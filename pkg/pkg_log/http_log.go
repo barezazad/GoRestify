@@ -6,6 +6,8 @@ import (
 	"net/http/httputil"
 	"regexp"
 	"strings"
+
+	"github.com/sirupsen/logrus"
 )
 
 var (
@@ -33,7 +35,10 @@ func (d *LoggingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 			requestDumpStr = requestDumpStr[:1000] + "......"
 		}
 	}
-	fmt.Println(requestDumpStr)
+	if logger != nil {
+		logger.WithFields(logrus.Fields{"dump": requestDumpStr}).Debug("HTTP Request")
+	}
+	fmt.Println("HTTP Request", requestDumpStr)
 
 	trans := d.Transport
 	if trans == nil {
@@ -54,7 +59,10 @@ func (d *LoggingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	if len(responseDumpStr) > 1000 {
 		responseDumpStr = responseDumpStr[:1000] + "......"
 	}
-	fmt.Println(responseDumpStr)
+	if logger != nil {
+		logger.WithFields(logrus.Fields{"dump": responseDumpStr}).Debug("HTTP Response")
+	}
+	fmt.Println("HTTP Response", responseDumpStr)
 
 	return resp, err
 }

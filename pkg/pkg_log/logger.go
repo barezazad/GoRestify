@@ -27,19 +27,49 @@ func CheckError(err error, message string, data ...interface{}) {
 	}
 }
 
-// LogError record an error with message and variadic parameters
+// LogError records an unexpected failure with source and a short stack.
 func LogError(err error, message string, data ...interface{}) {
-	if data == nil {
-		logger.WithFields(logrus.Fields{
-			"err": err.Error(),
-		}).Error(message)
-	} else {
-		logger.WithFields(logrus.Fields{
-			"err":  err.Error(),
-			"data": fmt.Sprintf("%+v", data),
-		}).Error(message)
+	emit(message, err, true, data...)
+}
 
+// LogHandled records a client or validation failure with source and no stack.
+func LogHandled(err error, message string, data ...interface{}) {
+	emit(message, err, false, data...)
+}
+
+func emit(message string, err error, withStack bool, data ...interface{}) {
+	if logger == nil {
+		return
 	}
+
+	fields := logrus.Fields{}
+	frames := collectFrames()
+	if len(frames) > 0 {
+		frame := frames[0]
+		fields["source"] = logrus.Fields{
+			"function": frame.Function,
+			"file":     trimmedPath(frame.File),
+			"line":     frame.Line,
+		}
+	}
+	if err != nil && err.Error() != message {
+		fields["err"] = err.Error()
+	}
+	if withStack && len(frames) > 0 {
+		lines := make([]string, len(frames))
+		for i, frame := range frames {
+			lines[i] = formatFrame(frame)
+		}
+		fields["stack"] = lines
+	}
+	if len(data) > 0 {
+		fields["data"] = fmt.Sprintf("%+v", data)
+	}
+	if id := boundRequestID(); id != "" {
+		fields["request_id"] = id
+	}
+
+	logger.WithFields(fields).Error(message)
 }
 
 // CheckInfo record the info

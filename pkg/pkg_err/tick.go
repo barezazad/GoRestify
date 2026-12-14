@@ -14,8 +14,13 @@ func Log(err error, code string, message string, data ...interface{}) error {
 	return err
 }
 
-// TickValidate is automatically add validation error custom to the error
+// TickValidate is automatically add validation error custom to the error.
+// Validation failures are client errors, so they are logged without a stack.
 func TickValidate(err error, code string, data ...interface{}) error {
-	Log(err, code, ValidationFailed, data...)
+	logged := err
+	if code != "" {
+		logged = AddCode(err, code)
+	}
+	pkg_log.LogHandled(logged, ValidationFailed, data...)
 	return SetCustom(err, ValidationFailedErr)
 }

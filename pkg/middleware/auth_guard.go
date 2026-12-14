@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"errors"
 	"strings"
 	"time"
 
@@ -62,7 +63,7 @@ func checkErr(c *gin.Context, claims *pkg_types.JWTClaims, err error) {
 	}
 
 	switch {
-	case err == jwt.ErrSignatureInvalid || errorsIsSignature(err):
+	case errors.Is(err, jwt.ErrSignatureInvalid) || errorsIsSignature(err):
 		err = pkg_err.Take(err, "E1633649").Custom(pkg_err.UnauthorizedErr).
 			Message(pkg_err.TokenIsNotValid).Build()
 	case claims != nil && claims.ExpiresAt != nil && time.Until(claims.ExpiresAt.Time) < 10*time.Second:

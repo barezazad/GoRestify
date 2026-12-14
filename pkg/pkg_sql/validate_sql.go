@@ -61,9 +61,8 @@ var (
 		`\bALTER\b`,
 		`\bCREATE\b`,
 		`\bSLEEP\s*\(`,
+		`\bPG_SLEEP\s*\(`,
 		`\bBENCHMARK\s*\(`,
-		`\bOR\b`,
-		`\bAND\b`,
 	}, "|"))
 )
 
